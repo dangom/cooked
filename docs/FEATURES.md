@@ -568,3 +568,11 @@ the same numbers where a compiler wrote them beside the name), and does that laz
 demand when you follow a name, and once per batch of output that has settled into the
 scrollback. Never on a live row.
 
+Following a name on demand reads more than `FILE:LINE:COL`: a line range
+(`foo.el:10-20`), a forge's anchor (`foo.el#L12`), the `a/` and `b/` a diff puts in
+front, and a name broken over two rows, from either half. A bare name that is not in the
+working directory or the project root is looked for among the project's files, and you
+are asked which when several share it; set `cooked-file-link-search-project` to nil to
+leave that out. Only the plain forms are highlighted in the scrollback, since
+highlighting must stay cheap; `C-c RET` answers the rest.
+

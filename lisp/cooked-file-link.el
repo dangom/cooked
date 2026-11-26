@@ -50,6 +50,7 @@
 (require 'ffap)
 (require 'compile)
 (require 'project)
+(require 'seq)
 
 (defcustom cooked-file-link-highlight t
   "Whether file names in settled scrollback are highlighted as links.
@@ -159,17 +160,135 @@ than cooked knows, and everything it says is true."
                        (default-directory root))
              (ffap-file-exists-string name)))))
 
+;;;; What a name is written as
+
+;; A file is named in more ways than `FILE:LINE:COL'.  Each of these is a way of
+;; reading a string that is already under point, tried only once the string as
+;; written has turned out not to be a file, and each still ends at the
+;; filesystem: nothing here decides that something is a file by its shape.
+
+(defcustom cooked-file-link-search-project t
+  "Whether a bare file name is looked for anywhere in the project.
+
+`cooked-link.el' written on its own names a file that is in `lisp/', and a
+person reading it knows which.  With this on, following a name that has no
+directory part and is not in the working directory or the project root looks
+through the project's files for one called that, and asks which when there are
+several.  Only on demand, when a name is followed: never while scanning."
+  :type 'boolean
+  :group 'cooked-link)
+
+(defun cooked-file-link--unrange (string)
+  "STRING without the far end of a line range, as (STRING LINE).
+
+`foo.c:10-20' is `foo.c:10', and so is the anchor a forge writes, `foo.c#L10'
+or `foo.c#L10-L20'.  LINE is the anchor's line, nil for the colon form, whose
+line `cooked-file-link--split' reads as it always has."
+  (cond
+   ((string-match "#L\\([0-9]+\\)\\(?:-L?[0-9]+\\)?\\'" string)
+    (list (substring string 0 (match-beginning 0))
+          (string-to-number (match-string 1 string))))
+   ((string-match "\\(:[0-9]+\\)-[0-9]+\\'" string)
+    (list (substring string 0 (match-end 1)) nil))
+   (t (list string nil))))
+
+(defun cooked-file-link--in-project (name)
+  "The file called NAME somewhere in the project, or nil.
+
+For a name with no directory part only.  One file of that name is the answer;
+several are asked about, by their names from the root."
+  (when-let* ((cooked-file-link-search-project)
+              ((not (string-search "/" name)))
+              ((not (cooked--foreign-host-p)))
+              (project (project-current nil))
+              (root (project-root project))
+              ((not (file-remote-p root)))
+              (found (seq-filter (lambda (file)
+                                   (equal (file-name-nondirectory file) name))
+                                 (project-files project))))
+    (if (cdr found)
+        (expand-file-name
+         (completing-read (format "Which %s: " name)
+                          (mapcar (lambda (file) (file-relative-name file root)) found)
+                          nil t)
+         root)
+      (car found))))
+
+(defun cooked-file-link--resolve (string &optional search)
+  "STRING as (FILE LINE COL) if it names a file that exists, or nil.
+
+As written first, then the ways a name is written that are not a path: with
+the `a/' or `b/' a diff puts in front, and, when SEARCH is non-nil, a bare name
+looked for in the project.  A remote name is refused before anything asks
+whether it is there, for the reason `cooked--local-name' gives."
+  (pcase-let* ((`(,string ,anchor) (cooked-file-link--unrange string))
+               (`(,name ,line ,col) (cooked-file-link--split string)))
+    (when-let* (((not (file-remote-p name)))
+                (file (or (cooked-file-link--exists name)
+                          (and (string-match "\\`[ab]/\\(.+\\)" name)
+                               (cooked-file-link--exists (match-string 1 name)))
+                          (and search (cooked-file-link--in-project name)))))
+      (pcase-let ((`(,rule-line ,rule-col) (cooked-file-link--position name)))
+        (list file (or line anchor rule-line) (or col rule-col))))))
+
+(defconst cooked-file-link--name-chars "[:alnum:]_.~+@%=/:#-"
+  "The characters a file name broken over two rows is put back together from.")
+
+(defun cooked-file-link--wrapped (string)
+  "STRING joined to what the rows beside it hold of the same name, as a list.
+
+A long name is broken where the row ends, by the terminal or by the program
+that laid its own text out, and then neither half names anything.  When STRING
+ends its row, the next row's first word is the rest of it; when it begins its
+row, the row above ends with its start.  `ffap-string-at-point-region' says
+where STRING is.  These are guesses, which is all right: each is still only a
+name to ask the filesystem about."
+  (pcase-let ((`(,beg ,end) ffap-string-at-point-region)
+              (run (concat "[" cooked-file-link--name-chars "]+"))
+              (joined nil))
+    (save-excursion
+      (goto-char beg)
+      (when (and (looking-back "^[ \t]*" (line-beginning-position))
+                 (zerop (forward-line -1)))
+        (end-of-line)
+        (skip-chars-backward " \t")
+        (let ((to (point)))
+          (skip-chars-backward cooked-file-link--name-chars (line-beginning-position))
+          (when (< (point) to)
+            (push (concat (buffer-substring-no-properties (point) to) string)
+                  joined))))
+      (goto-char end)
+      (skip-chars-forward cooked-file-link--name-chars (line-end-position))
+      (when (and (looking-at-p "[ \t]*$")
+                 (zerop (forward-line 1))
+                 (progn (skip-chars-forward " \t") (looking-at run)))
+        (push (concat (buffer-substring-no-properties beg end)
+                      ;; What ffap stripped off the end is part of the name
+                      ;; again once the name goes on.
+                      (buffer-substring-no-properties
+                       end (save-excursion
+                             (goto-char end)
+                             (skip-chars-forward cooked-file-link--name-chars
+                                                 (line-end-position))
+                             (point)))
+                      (match-string-no-properties 0))
+              joined)))
+    joined))
+
 (defun cooked-file-link--at-point ()
   "The file under point as (FILE LINE COL), or nil.
 
 `ffap-string-at-point' with the `file' mode only.  Nothing here consults
 `ffap-alist', `ffap-url-at-point' or `ffap-machine-p' -- see this file's
-Commentary for why that last one in particular."
-  (when-let* ((string (ffap-string-at-point 'file)))
-    (pcase-let ((`(,name ,line ,col) (cooked-file-link--split string)))
-      (when-let* ((file (cooked-file-link--exists name)))
-        (pcase-let ((`(,rule-line ,rule-col) (cooked-file-link--position name)))
-          (list file (or line rule-line) (or col rule-col)))))))
+Commentary for why that last one in particular.
+
+The name as it is written on its row first; then joined to the rows beside it,
+for one that was broken; and only then, for a bare name, the project."
+  (when-let* ((string (ffap-string-at-point 'file))
+              ((not (string-empty-p string))))
+    (or (cooked-file-link--resolve string)
+        (seq-some #'cooked-file-link--resolve (cooked-file-link--wrapped string))
+        (cooked-file-link--resolve string t))))
 
 (defun cooked-file-link--group (spec)
   "The plain match-group number SPEC names, or nil if it is not one.

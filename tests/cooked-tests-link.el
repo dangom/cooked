@@ -302,6 +302,87 @@ column; one that does not opens it the ordinary way."
               (should (cooked--run-seam-until-success 'cooked-link-follow-functions)))
             (should (string-suffix-p "lisp/cooked-link.el" visited))))))))
 
+(defun cooked-tests--file-at (text on)
+  "What following the name under ON in TEXT finds, in a buffer at the repo's root.
+Point is put two characters before the end of the first ON in TEXT."
+  (let ((root (file-name-directory
+               (directory-file-name
+                (file-name-directory (locate-library "cooked-link"))))))
+    (with-temp-buffer
+      (setq-local default-directory root)
+      (insert text)
+      (goto-char (point-min))
+      (search-forward on)
+      (backward-char 2)
+      (pcase (cooked-file-link--at-point)
+        (`(,file ,line ,col)
+         (list (file-relative-name (expand-file-name file root) root) line col))))))
+
+(ert-deftest cooked-file-link-reads-the-ways-a-name-is-written ()
+  "A line range, a forge's anchor and a diff's prefix all name the file they are on."
+  (cooked-tests--with-file-links
+    (let ((cooked-file-link-search-project nil))
+      (should (equal (cooked-tests--file-at "see lisp/cooked-link.el:10-20 there" "link.el")
+                     '("lisp/cooked-link.el" 10 nil)))
+      (should (equal (cooked-tests--file-at "see lisp/cooked-link.el#L12 there" "link.el")
+                     '("lisp/cooked-link.el" 12 nil)))
+      (should (equal (cooked-tests--file-at "see lisp/cooked-link.el#L12-L40" "link.el")
+                     '("lisp/cooked-link.el" 12 nil)))
+      (should (equal (cooked-tests--file-at "+++ b/lisp/cooked-link.el" "link.el")
+                     '("lisp/cooked-link.el" nil nil)))
+      (should (equal (cooked-tests--file-at "--- a/lisp/cooked-link.el" "link.el")
+                     '("lisp/cooked-link.el" nil nil)))
+      ;; None of them makes a file of something that is not one.
+      (should-not (cooked-tests--file-at "see lisp/no-such.el:10-20 there" "such.el"))
+      (should-not (cooked-tests--file-at "+++ b/lisp/no-such.el" "such.el")))))
+
+(ert-deftest cooked-file-link-puts-a-name-broken-over-two-rows-back-together ()
+  "From either half, whether the next row is indented or not."
+  (cooked-tests--with-file-links
+    (let ((cooked-file-link-search-project nil))
+      (dolist (text '("in lisp/cooked-shell-\nintegration.el:7 it says"
+                      "  - in lisp/cooked-shell-\n    integration.el:7 it says"
+                      "  - in lisp/cooked-shell-   \n    integration.el:7 it says"))
+        (should (equal (cooked-tests--file-at text "cooked-shell")
+                       '("lisp/cooked-shell-integration.el" 7 nil)))
+        (should (equal (cooked-tests--file-at text "integration")
+                       '("lisp/cooked-shell-integration.el" 7 nil))))
+      ;; Two rows that only happen to be next to each other name nothing.
+      (should-not (cooked-tests--file-at "lisp/cooked-shell-\nnothing.el" "cooked-shell")))))
+
+(ert-deftest cooked-file-link-finds-a-bare-name-in-the-project ()
+  "One file of that name is opened, several are asked about, and none is nothing."
+  (cooked-tests--with-file-links
+    (let* ((root (file-name-directory
+                  (directory-file-name
+                   (file-name-directory (locate-library "cooked-link")))))
+           (files (mapcar (lambda (name) (expand-file-name name root))
+                          '("lisp/cooked-link.el" "lisp/cooked.el" "tests/cooked.el")))
+           (asked nil))
+      (cl-letf (((symbol-function 'project-current) (lambda (&rest _) (cons 'transient root)))
+                ((symbol-function 'project-files) (lambda (&rest _) files))
+                ((symbol-function 'completing-read)
+                 (lambda (_prompt choices &rest _) (setq asked choices) (cadr choices))))
+        (should (equal (cooked-tests--file-at "look in cooked-link.el:9 for it" "link.el")
+                       '("lisp/cooked-link.el" 9 nil)))
+        (should-not asked)
+        (should (equal (cooked-tests--file-at "look in cooked.el for it" "cooked.el")
+                       '("tests/cooked.el" nil nil)))
+        (should (equal asked '("lisp/cooked.el" "tests/cooked.el")))
+        (should-not (cooked-tests--file-at "look in no-such.el for it" "such.el"))
+        ;; Off, and a bare name is only what is in the directory or the root.
+        (let ((cooked-file-link-search-project nil))
+          (should-not (cooked-tests--file-at "look in cooked-link.el for it" "link.el")))))))
+
+(ert-deftest cooked-file-link-refuses-a-remote-name-before-asking-for-it ()
+  "A name TRAMP would dial out for is not handed to anything that looks at files."
+  (cooked-tests--with-file-links
+    (let ((asked nil))
+      (cl-letf (((symbol-function 'cooked-file-link--exists)
+                 (lambda (name) (push name asked) nil)))
+        (should-not (cooked-tests--file-at "cat /ssh:example.invalid:/etc/motd now" "motd"))
+        (should-not asked)))))
+
 (ert-deftest cooked-file-link-scan-stops-on-a-foreign-host ()
   "A build log from a remote tree is full of names that exist here too, at the
 same paths, in a checkout that did not produce the log.  The link would open,

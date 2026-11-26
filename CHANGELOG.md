@@ -24,6 +24,11 @@ covers, newest first.
 - `make conformance ESCTEST=/path/to/esctest2` runs the esctest suite, each
   test as the child of a real session of its own, and compares the result with
   `tests/conformance/esctest-expected-failures.txt`.
+- Following a file name (`C-c RET`, with `cooked-file-link` loaded) reads more of
+  the ways one is written: a line range (`foo.el:10-20`), a forge's anchor
+  (`foo.el#L12`), a diff's `a/` and `b/`, a name broken over two rows, and a bare
+  name (`foo.el`) that is somewhere else in the project, asking which when there
+  are several. `cooked-file-link-search-project` turns the last one off.
 - DECRQSS (`DCS $ q`), the query for a setting: the rendition, the cursor style
   and the scrolling region are reported as the sequence that would set them,
   and a setting cooked does not have is answered as unknown instead of not at
