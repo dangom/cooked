@@ -39,6 +39,12 @@ covers, newest first.
 
 ### Fixed
 
+- The input no longer sits lower while it is docked and jumps back up when the
+  window is scrolled down to it again. A dock was exactly as tall as its rows,
+  where the window it came from had a part of a row left over under them; it now
+  leaves the same pixels under its own.
+- A docked window an exact number of rows tall no longer counts one row fewer for
+  as long as it is docked: the divider between the two was not counted.
 - A character was lost when the one before it arrived in two reads. A two-byte
   character cut by the end of a read, followed by one ASCII character and then
   another multi-byte one, as in `é à`, took the ASCII character with it. The

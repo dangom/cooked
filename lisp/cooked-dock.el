@@ -114,6 +114,31 @@ A window too short to leave the rest for reading is not docked at all."
   (let ((main (window-parameter dock 'cooked-dock-main)))
     (and (window-live-p main) main)))
 
+(defun cooked-dock--slack (window rows-pixels)
+  "The pixels a single window leaves under its last row, for a dock to leave too.
+
+WINDOW is a dock or the window it is, or is about to be, split from, and
+ROWS-PIXELS the height of the rows the dock holds.  A window is seldom a whole
+number of rows tall, and one following its program shows its rows from the top:
+what is left over is under the last of them.  A dock exactly as tall as its
+rows had nothing left over, so the input sat that much lower docked than not --
+most of a row, at worst -- and jumped back up when the two were put together
+again.  Leaving the same pixels under the dock's rows keeps every row where it
+was.
+
+The single window's body is the pair's two bodies and the divider between them,
+which is the only thing docking adds."
+  (let* ((main (if (cooked--dock-window-p window)
+                   (or (cooked-dock--main window) window)
+                 window))
+         (dock (if (cooked--dock-window-p window) window (cooked-dock--of main)))
+         (whole (+ (window-body-height main t)
+                   (if (and dock (not (eq dock main)))
+                       (+ (window-body-height dock t)
+                          (or (window-bottom-divider-width main) 0))
+                     0))))
+    (mod (max 0 (- whole rows-pixels)) (window-default-line-height main))))
+
 (defun cooked-dock--body-pixels (window rows)
   "The body height, in pixels, that shows ROWS live rows in WINDOW.
 
@@ -122,12 +147,15 @@ default line height only nominally -- a fallback font's glyph, an emoji, the
 cursor's row can each make one a pixel or two taller -- and a dock sized by
 multiplication came up short and clipped its last row, which is the status line
 under the input.  A dock capped below the live region has no last row to
-protect, and keeps the nominal size."
-  (let ((nominal (* rows (window-default-line-height window))))
-    (if (< rows (cooked-dock--rows))
-        nominal
-      (max nominal (cooked--rows-height window (cooked-dock--live-top)
-                                        (cooked--foot))))))
+protect, and keeps the nominal size.
+
+And then `cooked-dock--slack' more, so that the rows are where they were."
+  (let* ((nominal (* rows (window-default-line-height window)))
+         (held (if (< rows (cooked-dock--rows))
+                   nominal
+                 (max nominal (cooked--rows-height window (cooked-dock--live-top)
+                                                   (cooked--foot))))))
+    (+ held (cooked-dock--slack window held))))
 
 (defun cooked-dock--pixels (window rows)
   "The total pixel height of a window on WINDOW's buffer showing ROWS rows."

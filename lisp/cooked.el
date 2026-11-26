@@ -2956,7 +2956,11 @@ the whole of it, so docking never sends it a resize."
   (floor (+ (window-body-height window t)
             (if-let* ((dock (window-parameter window 'cooked-dock))
                       ((window-live-p dock)))
-                (window-body-height dock t)
+                ;; And the divider docking put between them, which was rows
+                ;; too: without it a window an exact number of rows tall was
+                ;; one row short for as long as it was docked.
+                (+ (window-body-height dock t)
+                   (or (window-bottom-divider-width window) 0))
               0))
          (window-default-line-height window)))
 
